@@ -4,6 +4,8 @@ project(helloworld_cli)
 
 # Читаем номер сборки из файла
 set(BUILD_NUMBER_FILE "${CMAKE_SOURCE_DIR}/.build_number")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BUILD_NUMBER_FILE}")
+
 if(EXISTS "${BUILD_NUMBER_FILE}")
     file(READ "${BUILD_NUMBER_FILE}" BUILD_NUMBER)
     string(STRIP "${BUILD_NUMBER}" BUILD_NUMBER)

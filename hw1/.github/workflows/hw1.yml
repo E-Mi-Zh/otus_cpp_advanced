@@ -1,0 +1,31 @@
+name: Build hw1
+
+on:
+  push:
+    paths:
+      - 'hw1/**' # Триггер только при изменениях в папке hw1
+  workflow_dispatch: # Ручной запуск
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Increment build number
+        run: |
+          chmod +x ./hw1/scripts/increment_build.sh
+          ./hw1/scripts/increment_build.sh ./hw1/.build_number
+
+      - name: Configure CMake
+        run: cmake -S ./hw1 -B ./hw1/build
+
+      - name: Build
+        run: cmake --build ./hw1/build
