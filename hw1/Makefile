@@ -10,12 +10,12 @@ help: ## Показать эту справку
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 debug: ## Собрать Debug без увеличения номера сборки
-	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug
+	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
 	cmake --build $(BUILD_DIR)
 
 release: ## Увеличить номер сборки и собрать Release
 	./scripts/increment_build.sh $(BUILD_NUMBER_FILE)
-	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release
+	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 	cmake --build $(BUILD_DIR)
 
 clean: ## Удалить каталог сборки
