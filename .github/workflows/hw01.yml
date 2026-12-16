@@ -1,9 +1,9 @@
-name: Build hw1
+name: Build hw01
 
 on:
   push:
     paths:
-      - 'hw1/**'          # workflow запускается только при изменениях в папке hw1
+      - 'hw01/**'          # workflow запускается только при изменениях в папке hw01
   workflow_dispatch:      # кнопка "Run workflow" в интерфейсе GitHub
 
 jobs:
@@ -38,32 +38,32 @@ jobs:
       # Коммит и push сделаем только после успешной сборки и тестов.
       - name: Increment build number (no commit yet)
         run: |
-          chmod +x ./hw1/scripts/increment_build.sh ./hw1/scripts/commit_build.sh
-          ./hw1/scripts/increment_build.sh --no-commit ./hw1/.build_number
+          chmod +x ./hw01/scripts/increment_build.sh ./hw01/scripts/commit_build.sh
+          ./hw01/scripts/increment_build.sh --no-commit ./hw01/.build_number
 
       # Конфигурируем Release-сборку с тестами.
       - name: Configure CMake (Release + tests)
-        run: cmake -S ./hw1 -B ./hw1/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        run: cmake -S ./hw01 -B ./hw01/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
-      # Собираем всё: helloworld_cli, hw1_tests и googletest.
+      # Собираем всё: helloworld_cli, hw01_tests и googletest.
       - name: Build
-        run: cmake --build ./hw1/build
+        run: cmake --build ./hw01/build
 
       # Запускаем тесты. Если хотя бы один упадёт — workflow остановится,
       # и коммит номера сборки не произойдёт.
       - name: Run tests
-        run: ctest --test-dir ./hw1/build --output-on-failure
+        run: ctest --test-dir ./hw01/build --output-on-failure
 
       # Собираем .deb через CPack.
       - name: Package .deb
-        run: cpack --config ./hw1/build/CPackConfig.cmake
+        run: cpack --config ./hw01/build/CPackConfig.cmake
 
       # Проверяем, что в пакет не попали gtest/gmock.
       # dpkg -c печатает содержимое .deb; grep ищет нежелательные файлы.
       - name: Verify package contents (no gtest/gmock)
         run: |
-          dpkg -c ./hw1/build/*.deb
-          if dpkg -c ./hw1/build/*.deb | grep -qiE 'gtest|gmock'; then
+          dpkg -c ./hw01/build/*.deb
+          if dpkg -c ./hw01/build/*.deb | grep -qiE 'gtest|gmock'; then
             echo "ERROR: googletest/gmock artifacts found in package!" >&2
             exit 1
           fi
@@ -74,9 +74,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: helloworld-cli-deb
-          path: ./hw1/build/*.deb
+          path: ./hw01/build/*.deb
 
       # Только теперь коммитим и пушим номер сборки.
       # [skip ci] в сообщении коммита не даёт workflow запуститься заново.
       - name: Commit and push build number
-        run: ./hw1/scripts/commit_build.sh ./hw1/.build_number
+        run: ./hw01/scripts/commit_build.sh ./hw01/.build_number

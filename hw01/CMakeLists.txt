@@ -49,13 +49,13 @@ add_executable(helloworld_cli main.cpp)
 
 # Логику выносим в отдельную статическую библиотеку.
 # Это нужно, чтобы тесты могли линковаться с ней, не завися от main.cpp.
-add_library(hw1_lib STATIC lib.cpp)
+add_library(hw01_lib STATIC lib.cpp)
 
 # PUBLIC — значит, путь к сгенерированному version.h будет доступен
-# не только самой hw1_lib, но и всем, кто с ней линкуется (helloworld_cli, hw1_tests).
-target_include_directories(hw1_lib PUBLIC "${CMAKE_BINARY_DIR}")
+# не только самой hw01_lib, но и всем, кто с ней линкуется (helloworld_cli, hw01_tests).
+target_include_directories(hw01_lib PUBLIC "${CMAKE_BINARY_DIR}")
 
-target_link_libraries(helloworld_cli PRIVATE hw1_lib)
+target_link_libraries(helloworld_cli PRIVATE hw01_lib)
 
 # --- Тесты ---
 # include(CTest) сам объявляет option(BUILD_TESTING) со значением ON
@@ -72,13 +72,13 @@ if(BUILD_TESTING)
     # поэтому CMake требует явно указать бинарный каталог — второй аргумент.
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../googletest ${CMAKE_BINARY_DIR}/googletest)
 
-    add_executable(hw1_tests test_version.cpp)
-    target_link_libraries(hw1_tests PRIVATE hw1_lib GTest::gtest_main)
+    add_executable(hw01_tests test_version.cpp)
+    target_link_libraries(hw01_tests PRIVATE hw01_lib GTest::gtest_main)
 
     # gtest_discover_tests автоматически находит все TEST(...) в бинарнике
     # и регистрирует их в CTest, чтобы ctest мог их запускать.
     include(GoogleTest)
-    gtest_discover_tests(hw1_tests)
+    gtest_discover_tests(hw01_tests)
 endif()
 
 # Указываем, что установить при `make install` / сборке пакета.

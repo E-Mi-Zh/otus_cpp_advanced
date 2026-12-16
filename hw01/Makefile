@@ -34,11 +34,11 @@ release: ## Увеличить номер сборки и собрать Release
 clean: ## Удалить каталог сборки
 	rm -rf $(BUILD_DIR)
 
-# Тесты: конфигурируем с BUILD_TESTING=ON, собираем только цель hw1_tests
+# Тесты: конфигурируем с BUILD_TESTING=ON, собираем только цель hw01_tests
 # (не весь проект), затем запускаем ctest.
 test: ## Собрать и запустить тесты
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
-	cmake --build $(BUILD_DIR) --target hw1_tests
+	cmake --build $(BUILD_DIR) --target hw01_tests
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
 # Упаковка .deb без увеличения номера — удобно для локальной проверки CPack.
