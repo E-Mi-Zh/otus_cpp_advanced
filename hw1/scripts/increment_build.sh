@@ -1,30 +1,47 @@
 #!/usr/bin/env bash
+# Увеличивает номер сборки в файле .build_number.
+#
+# Использование:
+#   ./increment_build.sh [--no-commit] [путь-к-файлу]
+#
+# --no-commit  — только увеличить число, не делать git commit/push.
+#                Нужно в CI: сначала собираем и тестируем, коммитим только при успехе.
+# путь         — путь к файлу-счётчику. По умолчанию .build_number в текущей директории.
+
+# set -euo pipefail — «строгий режим» bash:
+#   -e  — остановиться при первой ошибке
+#   -u  — ошибка при обращении к необъявленной переменной
+#   -o pipefail — ошибка в пайпе, если упала любая из команд
 set -euo pipefail
 
-# Путь к файлу-счётчику относительно корня репозитория или папки
-BUILD_FILE="${1:-.build_number}"
-COMMIT_MESSAGE="Bump build number [skip ci]"
+# Разбираем аргументы: если первый --no-commit, запоминаем и сдвигаем.
+COMMIT=1
+if [[ "${1:-}" == "--no-commit" ]]; then
+  COMMIT=0
+  shift
+fi
 
+# ${1:-.build_number} — «взять $1, а если он не задан или пуст — .build_number».
+BUILD_FILE="${1:-.build_number}"
+
+# Директория, где лежит сам скрипт. Нужна, чтобы найти commit_build.sh
+# независимо от того, из какой директории запущен скрипт.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Если файла-счётчика ещё нет — создаём с нулём.
 if [[ ! -f "$BUILD_FILE" ]]; then
   echo "Файл $BUILD_FILE не найден. Создаю с начальным значением 0."
   echo "0" > "$BUILD_FILE"
 fi
 
+# Читаем текущее значение и увеличиваем на 1.
+# $(<"$BUILD_FILE") — быстрый способ прочитать файл в bash (без вызова cat).
 CURRENT=$(<"$BUILD_FILE")
 NEW=$((CURRENT + 1))
 echo "$NEW" > "$BUILD_FILE"
-
 echo "Номер сборки увеличен: $CURRENT -> $NEW"
 
-# Коммитим изменение, если мы внутри git-репозитория
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git add "$BUILD_FILE"
-  git commit -m "$COMMIT_MESSAGE"
-  echo "Изменение закоммичено с сообщением: $COMMIT_MESSAGE"
-
-  # Пушим изменение в удалённый репозиторий
-  git push origin HEAD
-  echo "Изменение отправлено в origin"
-else
-  echo "Не git-репозиторий — коммит и push пропущены."
+# Если не --no-commit — коммитим и пушим через отдельный скрипт.
+if [[ "$COMMIT" -eq 1 ]]; then
+  "$SCRIPT_DIR/commit_build.sh" "$BUILD_FILE"
 fi
