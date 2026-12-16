@@ -27,5 +27,23 @@ set_target_properties(helloworld_cli PROPERTIES
     CXX_STANDARD_REQUIRED ON
 )
 
+add_library(hw1_lib STATIC lib.cpp)
 # Добавляем каталог со сгенерированным заголовком в include-пути
+target_include_directories(hw1_lib PUBLIC "${CMAKE_BINARY_DIR}")
+
+# Линкуем с библиотекой
+target_link_libraries(helloworld_cli PRIVATE hw1_lib)
 target_include_directories(helloworld_cli PRIVATE "${CMAKE_BINARY_DIR}")
+
+# Тесты
+option(BUILD_TESTING "Build the test suite" ON)
+if(BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(${CMAKE_SOURCE_DIR}/../googletest ${CMAKE_BINARY_DIR}/googletest)
+
+    add_executable(hw1_tests test_version.cpp)
+    target_link_libraries(hw1_tests PRIVATE hw1_lib GTest::gtest_main)
+
+    include(GoogleTest)
+    gtest_discover_tests(hw1_tests)
+endif()
