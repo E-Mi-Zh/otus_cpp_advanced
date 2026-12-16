@@ -21,6 +21,10 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git add "$BUILD_FILE"
   git commit -m "$COMMIT_MESSAGE"
   echo "Изменение закоммичено с сообщением: $COMMIT_MESSAGE"
+
+  # Пушим изменение в удалённый репозиторий
+  git push origin HEAD
+  echo "Изменение отправлено в origin"
 else
-  echo "Не git-репозиторий — коммит пропущен."
+  echo "Не git-репозиторий — коммит и push пропущены."
 fi
