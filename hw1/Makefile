@@ -1,18 +1,31 @@
+# BUILD_DIR — каталог сборки. Можно переопределить: make debug BUILD_DIR=build-dbg
 BUILD_DIR ?= build
+
+# Файл-счётчик номера сборки.
 BUILD_NUMBER_FILE ?= .build_number
 
-.PHONY: debug release clean help test
+# .PHONY говорит Make, что это не файлы, а команды.
+# Без .PHONY Make может решить, что цель уже «выполнена», если есть файл с таким именем.
+.PHONY: debug release clean help test package
 
+# Цель по умолчанию: `make` без аргументов запустит help.
 .DEFAULT_GOAL := help
 
+# help использует соглашение: строка с "## описание" после цели попадает в справку.
+# awk читает все makefile-ы ($(MAKEFILE_LIST)), режет строки по ":.*?## "
+# и печатает имя цели и описание.
 help: ## Показать эту справку
-	$(info Usage: make <target>)
+	@echo "Usage: make <target>"
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
+# Debug-сборка без увеличения номера.
+# BUILD_TESTING=OFF — тесты и googletest не собираются (быстрее).
 debug: ## Собрать Debug без увеличения номера сборки
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
 	cmake --build $(BUILD_DIR)
 
+# Release-сборка: сначала увеличиваем номер (скрипт также коммитит и пушит),
+# затем конфигурируем и собираем. BUILD_TESTING=OFF — тесты в релиз не нужны.
 release: ## Увеличить номер сборки и собрать Release
 	./scripts/increment_build.sh $(BUILD_NUMBER_FILE)
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
@@ -21,7 +34,15 @@ release: ## Увеличить номер сборки и собрать Release
 clean: ## Удалить каталог сборки
 	rm -rf $(BUILD_DIR)
 
+# Тесты: конфигурируем с BUILD_TESTING=ON, собираем только цель hw1_tests
+# (не весь проект), затем запускаем ctest.
 test: ## Собрать и запустить тесты
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
 	cmake --build $(BUILD_DIR) --target hw1_tests
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
+
+# Упаковка .deb без увеличения номера — удобно для локальной проверки CPack.
+package: ## Собрать Release и упаковать в .deb (без инкремента номера)
+	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+	cmake --build $(BUILD_DIR)
+	cpack --config $(BUILD_DIR)/CPackConfig.cmake

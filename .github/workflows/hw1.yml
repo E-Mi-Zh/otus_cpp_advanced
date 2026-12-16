@@ -3,34 +3,80 @@ name: Build hw1
 on:
   push:
     paths:
-      - 'hw1/**' # Триггер только при изменениях в папке hw1
-  workflow_dispatch: # Ручной запуск
+      - 'hw1/**'          # workflow запускается только при изменениях в папке hw1
+  workflow_dispatch:      # кнопка "Run workflow" в интерфейсе GitHub
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    # Даём GITHUB_TOKEN право писать в репозиторий (нужно для git push).
     permissions:
       contents: write
 
     steps:
+      # Клонируем репозиторий.
+      # fetch-depth: 0 — полная история (нужна для git-операций).
+      # persist-credentials: true — сохраняет токен, чтобы git push работал.
+      # submodules: recursive — подтягивает googletest-сабмодуль.
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: true
+          submodules: recursive
 
+      # Раннер GitHub Actions не знает, от чьего имени коммитить.
+      # Задаём identity бота, иначе git commit упадёт с "Author identity unknown".
       - name: Configure Git identity
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Increment build number
+      # Увеличиваем номер БЕЗ коммита: файл нужен уже сейчас,
+      # чтобы CMake собрал бинарник с новой версией.
+      # Коммит и push сделаем только после успешной сборки и тестов.
+      - name: Increment build number (no commit yet)
         run: |
-          chmod +x ./hw1/scripts/increment_build.sh
-          ./hw1/scripts/increment_build.sh ./hw1/.build_number
+          chmod +x ./hw1/scripts/increment_build.sh ./hw1/scripts/commit_build.sh
+          ./hw1/scripts/increment_build.sh --no-commit ./hw1/.build_number
 
-      - name: Configure CMake
-        run: cmake -S ./hw1 -B ./hw1/build
+      # Конфигурируем Release-сборку с тестами.
+      - name: Configure CMake (Release + tests)
+        run: cmake -S ./hw1 -B ./hw1/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
+      # Собираем всё: helloworld_cli, hw1_tests и googletest.
       - name: Build
         run: cmake --build ./hw1/build
+
+      # Запускаем тесты. Если хотя бы один упадёт — workflow остановится,
+      # и коммит номера сборки не произойдёт.
+      - name: Run tests
+        run: ctest --test-dir ./hw1/build --output-on-failure
+
+      # Собираем .deb через CPack.
+      - name: Package .deb
+        run: cpack --config ./hw1/build/CPackConfig.cmake
+
+      # Проверяем, что в пакет не попали gtest/gmock.
+      # dpkg -c печатает содержимое .deb; grep ищет нежелательные файлы.
+      - name: Verify package contents (no gtest/gmock)
+        run: |
+          dpkg -c ./hw1/build/*.deb
+          if dpkg -c ./hw1/build/*.deb | grep -qiE 'gtest|gmock'; then
+            echo "ERROR: googletest/gmock artifacts found in package!" >&2
+            exit 1
+          fi
+
+      # Сохраняем .deb как артефакт workflow — его можно скачать
+      # на странице запуска (Actions → run → Artifacts).
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: helloworld-cli-deb
+          path: ./hw1/build/*.deb
+
+      # Только теперь коммитим и пушим номер сборки.
+      # [skip ci] в сообщении коммита не даёт workflow запуститься заново.
+      - name: Commit and push build number
+        run: ./hw1/scripts/commit_build.sh ./hw1/.build_number
