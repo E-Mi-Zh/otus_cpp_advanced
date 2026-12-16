@@ -88,7 +88,7 @@ install(TARGETS helloworld_cli RUNTIME DESTINATION bin)
 # --- CPack: настройка .deb ---
 # CPack — встроенный в CMake инструмент упаковки. Переменные ниже
 # читаются модулем CPack при include(CPack) и попадают в метаданные пакета.
-set(CPACK_PACKAGE_NAME "helloworld-cli")
+set(CPACK_PACKAGE_NAME "helloworld")
 set(CPACK_PACKAGE_VENDOR "e.mi.zh")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Hello World CLI with build number")
 set(CPACK_PACKAGE_CONTACT "e.mi.zh <e.mi.zh@yandex.ru>")
