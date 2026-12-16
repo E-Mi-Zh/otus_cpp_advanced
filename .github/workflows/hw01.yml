@@ -3,14 +3,17 @@ name: Build hw01
 on:
   push:
     paths:
-      - 'hw01/**'          # workflow запускается только при изменениях в папке hw01
+      - 'hw01/**'          # workflow запускается при изменениях в папке hw01
   workflow_dispatch:      # кнопка "Run workflow" в интерфейсе GitHub
+  # ВАЖНО: триггер tags: убран — тег теперь создаёт сам workflow.
+  # Благодаря этому push тега из workflow не запускает workflow заново.
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
-    # Даём GITHUB_TOKEN право писать в репозиторий (нужно для git push).
+    # Даём GITHUB_TOKEN право писать в репозиторий
+    # (нужно для git push, создания тега и GitHub Release).
     permissions:
       contents: write
 
@@ -35,11 +38,14 @@ jobs:
 
       # Увеличиваем номер БЕЗ коммита: файл нужен уже сейчас,
       # чтобы CMake собрал бинарник с новой версией.
-      # Коммит и push сделаем только после успешной сборки и тестов.
+      # Заодно сохраняем номер в output шага (id: build_number),
+      # чтобы потом подставить его в имя тега.
       - name: Increment build number (no commit yet)
+        id: build_number
         run: |
           chmod +x ./hw01/scripts/increment_build.sh ./hw01/scripts/commit_build.sh
           ./hw01/scripts/increment_build.sh --no-commit ./hw01/.build_number
+          echo "value=$(cat ./hw01/.build_number)" >> "$GITHUB_OUTPUT"
 
       # Конфигурируем Release-сборку с тестами.
       - name: Configure CMake (Release + tests)
@@ -50,7 +56,7 @@ jobs:
         run: cmake --build ./hw01/build
 
       # Запускаем тесты. Если хотя бы один упадёт — workflow остановится,
-      # и коммит номера сборки не произойдёт.
+      # и ни коммит номера, ни тег, ни релиз не произойдут.
       - name: Run tests
         run: ctest --test-dir ./hw01/build --output-on-failure
 
@@ -76,7 +82,32 @@ jobs:
           name: helloworld-cli-deb
           path: ./hw01/build/*.deb
 
-      # Только теперь коммитим и пушим номер сборки.
-      # [skip ci] в сообщении коммита не даёт workflow запуститься заново.
+      # Коммитим и пушим номер сборки.
+      # Запоминаем SHA нового коммита в output шага (id: commit),
+      # чтобы тег указывал именно на этот коммит (с обновлённым .build_number).
       - name: Commit and push build number
-        run: ./hw01/scripts/commit_build.sh ./hw01/.build_number
+        id: commit
+        run: |
+          ./hw01/scripts/commit_build.sh ./hw01/.build_number
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Создаём тег v0.0.<номер сборки> и GitHub Release с .deb.
+      # softprops/action-gh-release сам создаст тег, если его ещё нет,
+      # и прикрепит к релизу файлы. Если релиз для этого тега уже есть —
+      # обновит его и заменит ассеты.
+      #
+      # Условие if: — релиз создаётся только на ветке по умолчанию
+      # (обычно main), чтобы коммиты в feature-ветки не плодили релизы.
+      # Уберите if:, если хотите релизы с любой ветки.
+      #
+      # generate_release_notes: true — GitHub сам сгенерирует описание
+      # релиза из коммитов и PR с предыдущего тега.
+      - name: Create tag and GitHub Release
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v0.0.${{ steps.build_number.outputs.value }}
+          name: Release v0.0.${{ steps.build_number.outputs.value }}
+          target_commitish: ${{ steps.commit.outputs.sha }}
+          files: ./hw01/build/*.deb
+          generate_release_notes: true
