@@ -108,6 +108,11 @@ set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 # DEB-DEFAULT — стандартное имя файла: helloworld-cli_0.0.2_amd64.deb
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
+# Явно указываем, куда CPack кладёт готовый .deb.
+# Без этого при запуске `cpack --config ...` из другого каталога
+# пакет может оказаться в текущем рабочем каталоге, а не в build/.
+set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}")
+
 set(CPACK_GENERATOR "DEB")
 
 # include(CPack) должен идти ПОСЛЕ всех set(CPACK_...).
