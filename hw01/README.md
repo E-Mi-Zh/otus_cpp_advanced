@@ -86,12 +86,14 @@ GoogleTest при этом либо подключить к репозитори
 
 ### Возможности
 
-* Вывод версии программы в формате `0.0.<build_number>`.
+* Вывод версии программы в формате `Version: <build_number>`.
 * Сборка в режимах `Debug` и `Release`.
-* Автоматическое увеличение номера сборки при релизной сборке.
+* Автоматическое увеличение номера сборки при сборке.
+* MAJOR и MINOR берутся из файла VERSION;
 * Прогон тестов через `ctest`.
 * Создание `.deb`-пакета с актуальной версией.
 * Ручной запуск CI-пайплайна через `workflow_dispatch`.
+* Ручной выпуск релиза через отдельный workflow.
 
 ### Структура проекта
 
@@ -103,10 +105,12 @@ hw1/
 ├── lib.cpp / lib.h         # Библиотека с основным функционалом
 ├── test_version.cpp        # Тесты Google Test
 ├── version.h.in            # Шаблон для генерации version.h
+├── VERSION                 # Файл с MAJOR.MINOR (в формате "0.0")
 ├── .build_number           # Файл-счётчик номера сборки
 ├── scripts/
 │   ├── increment_build.sh  # Увеличивает номер сборки
 │   └── commit_build.sh     # Коммитит и пушит изменение
+│   └── get_version.sh      # Собирает MAJOR.MINOR.BUILD из VERSION и .build_number
 └── ../googletest/          # Google Test (git-сабмодуль)
 ```
 
@@ -137,7 +141,10 @@ Release-сборка с увеличением номера сборки: `make 
 
 ### Версионирование
 
-Формат версии: `0.0.<build_number>`. Номер сборки хранится в файле `.build_number` и увеличивается скриптом `scripts/increment_build.sh`.
+Формат версии: `MAJOR.MINOR.<build_number>`, где:
+
+* MAJOR.MINOR берутся из файла VERSION;
+* номер сборки хранится в файле `.build_number` и увеличивается скриптом `scripts/increment_build.sh`.
 
 Поведение:
 
@@ -149,7 +156,9 @@ Release-сборка с увеличением номера сборки: `make 
 
 ### CI/CD
 
-Workflow `.github/workflows/hw1.yml` запускается в следующих случаях:
+В проекте два workflow: сборка по коммиту и выпуск релиза.
+
+Workflow `.github/workflows/hw01_build.yml` запускается в следующих случаях:
 
 * при `push` в папку `hw1/**`;
 * вручную через `workflow_dispatch`.
@@ -168,6 +177,9 @@ Workflow `.github/workflows/hw1.yml` запускается в следующи�
 10. Коммит и push номера сборки (только при успехе всех предыдущих шагов).
 
 Сообщение коммита содержит `[skip ci]`, чтобы push от бота не запускал workflow заново.
+
+`.github/workflows/hw01-release.yml` запускается через workflow_dispatch (кнопка Run workflow). Номер сборки при этом
+не увеличивается — используется текущее значение .build_number. Шаги:
 
 ## Лицензия
 

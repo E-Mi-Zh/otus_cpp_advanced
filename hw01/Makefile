@@ -26,10 +26,20 @@ debug: ## Собрать Debug без увеличения номера сбор
 
 # Release-сборка: сначала увеличиваем номер (скрипт также коммитит и пушит),
 # затем конфигурируем и собираем. BUILD_TESTING=OFF — тесты в релиз не нужны.
-release: ## Увеличить номер сборки и собрать Release
+release: ## Увеличить номер сборки, собрать Release, прогнать тесты, создать тег и GitHub Release
+	@command -v gh >/dev/null 2>&1 || { \
+		echo "ERROR: gh (GitHub CLI) не установлен. Установите: https://cli.github.com/" >&2; \
+		exit 1; \
+	}
+	@gh auth status >/dev/null 2>&1 || { \
+		echo "ERROR: gh не аутентифицирован. Выполните: gh auth login" >&2; \
+		exit 1; \
+	}
 	./scripts/increment_build.sh $(BUILD_NUMBER_FILE)
-	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 	cmake --build $(BUILD_DIR)
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
+	cpack --config $(BUILD_DIR)/CPackConfig.cmake
 	@FULL_VER=$$(./scripts/get_version.sh VERSION $(BUILD_NUMBER_FILE)); \
 	TAG="v$$FULL_VER"; \
 	git tag -a "$$TAG" -m "Release $$TAG"; \
