@@ -7,6 +7,17 @@ on:
       - 'v*'       # теги не должны запускать CI повторно
   workflow_dispatch: # кнопка "Run workflow" в интерфейсе GitHub
 
+# Сериализуем запуски на одной ветке: CI и Release для hw01 не должны
+# выполняться одновременно, иначе оба могут прочитать один и тот же
+# .build_number и увеличить его до одного значения (гонка).
+# Та же группа, что в hw01-release.yml — это гарантирует
+# взаимное исключение между CI-сборкой и ручным релизом.
+# cancel-in-progress: false — новый запуск ждёт завершения предыдущего,
+# а не отменяет его (отмена потеряла бы уже сделанный инкремент).
+concurrency:
+  group: hw01-${{ github.ref }}
+  cancel-in-progress: false
+
 # Имя папки/приложения задаётся один раз здесь и подставляется во все шаги.
 env:
   APP_NAME: hw01
@@ -37,6 +48,21 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # Синхронизируемся с origin: workflow_dispatch фиксирует SHA на момент
+      # запуска, и если между нажатием кнопки и стартом job кто-то запушил,
+      # без этого шага мы бы собрали устаревший коммит.
+      # -B создаёт/сбрасывает локальную ветку на origin/<branch>,
+      # чтобы HEAD не остался в detached-состоянии после checkout.
+      # Кроме того, между push и стартом job мог прилететь ещё один коммит
+      # (например, [skip ci]-коммит от предыдущего CI) — без этого шага
+      # инкремент мог бы пойти от устаревшего .build_number, и push от
+      # commit_build.sh упал бы с non-fast-forward.
+      - name: Pull latest changes
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          git fetch origin "$BRANCH"
+          git checkout -B "$BRANCH" "origin/$BRANCH"
 
       # Увеличиваем номер БЕЗ коммита: файл нужен уже сейчас,
       # чтобы CMake собрал бинарник с новой версией.

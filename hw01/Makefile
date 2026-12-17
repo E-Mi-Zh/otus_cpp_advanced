@@ -27,6 +27,10 @@ debug: ## Собрать Debug без увеличения номера сбор
 # Release-сборка: сначала увеличиваем номер (скрипт также коммитит и пушит),
 # затем конфигурируем и собираем. BUILD_TESTING=OFF — тесты в релиз не нужны.
 release: ## Увеличить номер сборки, собрать Release, прогнать тесты, создать тег и GitHub Release
+	@test "$$(git rev-parse --abbrev-ref HEAD)" = "master" || { \
+		echo "ERROR: релиз разрешён только с ветки master (текущая: $$(git rev-parse --abbrev-ref HEAD))." >&2; \
+		exit 1; \
+	}
 	@command -v gh >/dev/null 2>&1 || { \
 		echo "ERROR: gh (GitHub CLI) не установлен. Установите: https://cli.github.com/" >&2; \
 		exit 1; \
@@ -35,16 +39,22 @@ release: ## Увеличить номер сборки, собрать Release, 
 		echo "ERROR: gh не аутентифицирован. Выполните: gh auth login" >&2; \
 		exit 1; \
 	}
+	@test -z "$$(git status --porcelain)" || { \
+		echo "ERROR: рабочее дерево грязное. Закоммитьте или спрячьте изменения (git stash) перед релизом." >&2; \
+		exit 1; \
+	}
+	git fetch origin
+	git pull --ff-only
 	./scripts/increment_build.sh $(BUILD_NUMBER_FILE)
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 	cmake --build $(BUILD_DIR)
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
 	cpack --config $(BUILD_DIR)/CPackConfig.cmake
 	@FULL_VER=$$(./scripts/get_version.sh VERSION $(BUILD_NUMBER_FILE)); \
-	TAG="v$$FULL_VER"; \
+	TAG="$(APP_NAME)-v$$FULL_VER"; \
 	git tag -a "$$TAG" -m "Release $$TAG"; \
 	git push origin "$$TAG"; \
-	gh release create "$$TAG" ./$(BUILD_DIR)/*.deb --generate-notes
+	gh release create "$$TAG" ./$(BUILD_DIR)/*.deb --title "Release $(APP_NAME) v$$FULL_VER" --generate-notes
 
 clean: ## Удалить каталог сборки
 	rm -rf $(BUILD_DIR)

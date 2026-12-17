@@ -3,10 +3,28 @@ on:
   # кнопка "Run workflow" в интерфейсе GitHub
   workflow_dispatch:
 
+# Сериализуем запуски на одной ветке: CI и Release для hw01 не должны
+# выполняться одновременно, иначе оба могут прочитать один и тот же
+# .build_number и увеличить его до одного значения (гонка).
+# Та же группа, что в hw01-ci.yml — это гарантирует
+# взаимное исключение между CI-сборкой и ручным релизом.
+# cancel-in-progress: false — новый запуск ждёт завершения предыдущего,
+# а не отменяет его (отмена потеряла бы уже сделанный инкремент).
+concurrency:
+  group: hw01-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
+    # Релиз создаётся только на ветке по умолчанию (обычно master),
+    # чтобы коммиты в feature-ветки не плодили релизы.
+    # Условие вынесено на уровень job: иначе шаг инкремента
+    # выполнялся бы и на feature-ветках, создавая лишние коммиты
+    # с увеличенным .build_number без релиза.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    # Право писать в репозиторий нужно для создания тега и GitHub Release.
+    # Право писать в репозиторий нужно для создания тега и GitHub Release,
+    # а также для push коммита с увеличенным номером сборки.
     permissions:
       contents: write
     env:
@@ -28,7 +46,32 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      # Синхронизируемся с origin: workflow_dispatch фиксирует SHA на момент
+      # запуска, и если между нажатием кнопки и стартом job кто-то запушил
+      # (новый .build_number, новый код hw01), без этого шага мы бы
+      # собрали устаревший коммит и проинкрементили старый номер.
+      # -B создаёт/сбрасывает локальную ветку на origin/<branch>,
+      # чтобы HEAD не остался в detached-состоянии после checkout.
+      - name: Pull latest changes
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          git fetch origin "$BRANCH"
+          git checkout -B "$BRANCH" "origin/$BRANCH"
+
+      # Увеличиваем номер сборки и коммитим/пушим изменение.
+      # Это делает локальный make release и CI release одинаковыми:
+      # релиз всегда получает свежий номер сборки (Модель B).
+      # Запоминаем SHA нового коммита в output шага (id: increment) —
+      # на него будет указывать тег, чтобы он попал на коммит
+      # с уже обновлённым .build_number.
+      - name: Increment build number
+        id: increment
+        run: |
+          ./${{ env.APP_NAME }}/scripts/increment_build.sh ./${{ env.APP_NAME }}/.build_number
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       # Собираем полную версию из VERSION (MAJOR.MINOR) и .build_number.
+      # Читаем ПОСЛЕ инкремента, чтобы получить уже новый номер.
       - name: Read version
         id: version
         run: |
@@ -61,16 +104,16 @@ jobs:
       # Имя релиза — "Release hw01 v0.0.15".
       # softprops/action-gh-release сам создаст тег, если его ещё нет,
       # и прикрепит к релизу файлы.
+      # target_commitish — SHA нового коммита с увеличенным .build_number
+      # (из шага Increment), чтобы тег указывал именно на него, а не на
+      # исходный github.sha (коммит без инкремента).
       # generate_release_notes: true — GitHub сам сгенерирует описание
       # релиза из коммитов и PR с предыдущего тега.
       - name: Create tag and GitHub Release
-        # Релиз создаётся только на ветке по умолчанию (обычно master),
-        # чтобы коммиты в feature-ветки не плодили релизы.
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.APP_NAME }}-v${{ steps.version.outputs.value }}
           name: "Release ${{ env.APP_NAME }} v${{ steps.version.outputs.value }}"
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ steps.increment.outputs.sha }}
           files: ./${{ env.APP_NAME }}/build/*.deb
           generate_release_notes: true
