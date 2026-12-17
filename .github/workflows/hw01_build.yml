@@ -1,4 +1,4 @@
-name: CI hw01
+name: Build hw01
 on:
   push:
     paths:
