@@ -178,8 +178,22 @@ Workflow `.github/workflows/hw01_build.yml` запускается в следу
 
 Сообщение коммита содержит `[skip ci]`, чтобы push от бота не запускал workflow заново.
 
-`.github/workflows/hw01-release.yml` запускается через workflow_dispatch (кнопка Run workflow). Номер сборки при этом
-не увеличивается — используется текущее значение .build_number. Шаги:
+`.github/workflows/hw01-release.yml` запускается через `workflow_dispatch`
+(кнопка "Run workflow"). Номер сборки при этом не увеличивается, используется
+текущее значение `.build_number`.
+
+Шаги пайплайна:
+
+1. Checkout репозитория (с сабмодулями).
+2. Настройка Git identity для бота.
+3. Чтение полной версии через `scripts/get_version.sh` (`VERSION` + `.build_number`).
+4. Конфигурация CMake (`Release` + тесты).
+5. Сборка.
+6. Запуск тестов.
+7. Упаковка в `.deb`.
+8. Проверка, что в пакет не попали `gtest`/`gmock`.
+9. Создание тега `hw01-v<версия>` и GitHub Release с `.deb`
+   (только на ветке по умолчанию).
 
 ## Лицензия
 
