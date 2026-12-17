@@ -1,8 +1,43 @@
 cmake_minimum_required(VERSION 3.16)
 
+# --- Версия MAJOR.MINOR ---
+# Файл VERSION лежит рядом с CMakeLists.txt и содержит строку вида "0.0".
+# Это единый источник истины для MAJOR и MINOR; номер сборки (PATCH)
+# по-прежнему берётся из .build_number.
+set(VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+
+# CMAKE_CONFIGURE_DEPENDS: если VERSION изменился, CMake перезапустит
+# конфигурацию при следующей сборке — иначе cmake --build не заметит правку.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VERSION_FILE}")
+
+if(EXISTS "${VERSION_FILE}")
+    file(READ "${VERSION_FILE}" VERSION_STRING)
+    # Убираем пробелы и переводы строк, которые могут быть в файле.
+    string(STRIP "${VERSION_STRING}" VERSION_STRING)
+    # Разбиваем "0.0" на список ["0", "0"] и берём MAJOR и MINOR.
+    string(REPLACE "." ";" VERSION_LIST "${VERSION_STRING}")
+    list(GET VERSION_LIST 0 VERSION_MAJOR)
+    list(GET VERSION_LIST 1 VERSION_MINOR)
+else()
+    # Если файла ещё нет — считаем версию 0.0.
+    set(VERSION_MAJOR 0)
+    set(VERSION_MINOR 0)
+endif()
+
+# Защита от нечислового содержимого: если в VERSION окажется "abc",
+# MAJOR/MINOR не должны попасть в версию пакета и version.h.
+if(NOT VERSION_MAJOR MATCHES "^[0-9]+$")
+    set(VERSION_MAJOR 0)
+endif()
+if(NOT VERSION_MINOR MATCHES "^[0-9]+$")
+    set(VERSION_MINOR 0)
+endif()
+
 # LANGUAGES CXX — явно указываем, что проект только на C++.
 # Без этого CMake по умолчанию ищет и C-компилятор, что нам не нужно.
-project(helloworld_cli LANGUAGES CXX)
+# VERSION передаём в project(), чтобы CMake знал MAJOR.MINOR
+# (это создаёт PROJECT_VERSION и hw01_VERSION, удобно для дальнейшего).
+project(hw01 VERSION ${VERSION_MAJOR}.${VERSION_MINOR} LANGUAGES CXX)
 
 # Задаём стандарт C++ глобально для всех целей (библиотек и исполняемых файлов).
 # CMAKE_CXX_EXTENSIONS OFF — отключает GNU-расширения, чтобы код был переносимым.
@@ -37,7 +72,8 @@ if(NOT BUILD_NUMBER MATCHES "^[0-9]+$")
 endif()
 
 # configure_file берёт шаблон version.h.in и заменяет в нём @BUILD_NUMBER@
-# на значение переменной BUILD_NUMBER. Результат пишется в build/version.h.
+# на значение переменной BUILD_NUMBER, а @VERSION_MAJOR@/@VERSION_MINOR@ —
+# на MAJOR/MINOR из файла VERSION. Результат пишется в build/version.h.
 # @ONLY — заменять только @ПЕРЕМЕННЫЕ@, не трогая ${...}.
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/version.h.in"
@@ -93,9 +129,10 @@ set(CPACK_PACKAGE_VENDOR "e.mi.zh")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Hello World CLI with build number")
 set(CPACK_PACKAGE_CONTACT "e.mi.zh <e.mi.zh@yandex.ru>")
 
-# Версия пакета = 0.0.<BUILD_NUMBER>. Именно отсюда берётся номер в имени .deb.
-set(CPACK_PACKAGE_VERSION_MAJOR "0")
-set(CPACK_PACKAGE_VERSION_MINOR "0")
+# Версия пакета = MAJOR.MINOR.<BUILD_NUMBER>. MAJOR/MINOR берутся из VERSION,
+# PATCH — из .build_number. Именно отсюда берётся версия в имени .deb.
+set(CPACK_PACKAGE_VERSION_MAJOR "${VERSION_MAJOR}")
+set(CPACK_PACKAGE_VERSION_MINOR "${VERSION_MINOR}")
 set(CPACK_PACKAGE_VERSION_PATCH "${BUILD_NUMBER}")
 
 # Обязательное поле для Debian-пакета.

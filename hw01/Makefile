@@ -30,10 +30,11 @@ release: ## Увеличить номер сборки и собрать Release
 	./scripts/increment_build.sh $(BUILD_NUMBER_FILE)
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 	cmake --build $(BUILD_DIR)
-	NEW_VERSION=$$(cat $(BUILD_NUMBER_FILE)); \
-	git tag -a "v0.0.$$NEW_VERSION" -m "Release v0.0.$$NEW_VERSION"; \
-	git push origin "v0.0.$$NEW_VERSION"; \
-	gh release create "v0.0.$$NEW_VERSION" ./$(BUILD_DIR)/*.deb --generate-notes
+	@FULL_VER=$$(./scripts/get_version.sh VERSION $(BUILD_NUMBER_FILE)); \
+	TAG="v$$FULL_VER"; \
+	git tag -a "$$TAG" -m "Release $$TAG"; \
+	git push origin "$$TAG"; \
+	gh release create "$$TAG" ./$(BUILD_DIR)/*.deb --generate-notes
 
 clean: ## Удалить каталог сборки
 	rm -rf $(BUILD_DIR)

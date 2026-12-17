@@ -1,11 +1,16 @@
-name: Build hw01
+name: Build hw01                   # литерал: верхний name не поддерживает env
 on:
   push:
     paths:
-      - 'hw01/**' # workflow запускается при изменениях в папке hw01
+      - 'hw01/**' # workflow запускается при изменениях в папке hw01 (литерал: on.paths не поддерживает env)
     tags-ignore:
       - 'v*'       # теги не должны запускать CI повторно
   workflow_dispatch: # кнопка "Run workflow" в интерфейсе GitHub
+
+# Имя папки/приложения задаётся один раз здесь и подставляется во все шаги.
+env:
+  APP_NAME: hw01
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -40,33 +45,33 @@ jobs:
       - name: Increment build number (no commit yet)
         id: build_number
         run: |
-          chmod +x ./hw01/scripts/increment_build.sh
-          ./hw01/scripts/increment_build.sh --no-commit ./hw01/.build_number
-          echo "value=$(cat ./hw01/.build_number)" >> "$GITHUB_OUTPUT"
+          chmod +x ./${{ env.APP_NAME }}/scripts/increment_build.sh
+          ./${{ env.APP_NAME }}/scripts/increment_build.sh --no-commit ./${{ env.APP_NAME }}/.build_number
+          echo "value=$(cat ./${{ env.APP_NAME }}/.build_number)" >> "$GITHUB_OUTPUT"
 
       # Конфигурируем Release-сборку с тестами.
       - name: Configure CMake (Release + tests)
-        run: cmake -S ./hw01 -B ./hw01/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        run: cmake -S ./${{ env.APP_NAME }} -B ./${{ env.APP_NAME }}/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
       # Собираем всё: helloworld_cli, hw01_tests и googletest.
       - name: Build
-        run: cmake --build ./hw01/build
+        run: cmake --build ./${{ env.APP_NAME }}/build
 
       # Запускаем тесты. Если хотя бы один упадёт — workflow остановится,
       # и ни коммит номера, ни тег, ни релиз не произойдут.
       - name: Run tests
-        run: ctest --test-dir ./hw01/build --output-on-failure
+        run: ctest --test-dir ./${{ env.APP_NAME }}/build --output-on-failure
 
       # Собираем .deb через CPack.
       - name: Package .deb
-        run: cpack --config ./hw01/build/CPackConfig.cmake
+        run: cpack --config ./${{ env.APP_NAME }}/build/CPackConfig.cmake
 
       # Проверяем, что в пакет не попали gtest/gmock.
       # dpkg -c печатает содержимое .deb; grep ищет нежелательные файлы.
       - name: Verify package contents (no gtest/gmock)
         run: |
-          dpkg -c ./hw01/build/*.deb
-          if dpkg -c ./hw01/build/*.deb | grep -qiE 'gtest|gmock'; then
+          dpkg -c ./${{ env.APP_NAME }}/build/*.deb
+          if dpkg -c ./${{ env.APP_NAME }}/build/*.deb | grep -qiE 'gtest|gmock'; then
             echo "ERROR: googletest/gmock artifacts found in package!" >&2
             exit 1
           fi
@@ -76,8 +81,8 @@ jobs:
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7
         with:
-          name: helloworld-deb
-          path: ./hw01/build/*.deb
+          name: ${{ env.APP_NAME }}-deb
+          path: ./${{ env.APP_NAME }}/build/*.deb
 
       # Коммитим и пушим номер сборки.
       # Запоминаем SHA нового коммита в output шага (id: commit),
@@ -85,5 +90,5 @@ jobs:
       - name: Commit and push build number
         id: commit
         run: |
-          ./hw01/scripts/commit_build.sh ./hw01/.build_number
+          ./${{ env.APP_NAME }}/scripts/commit_build.sh ./${{ env.APP_NAME }}/.build_number
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

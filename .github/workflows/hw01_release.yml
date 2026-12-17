@@ -1,11 +1,7 @@
-name: Release hw01
+name: Release hw01                 # литерал: верхний name не поддерживает env
 on:
+  # кнопка "Run workflow" в интерфейсе GitHub
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Версия для тега (например, 0.0.12). Пусто — взять из .build_number'
-        required: false
-        default: ''
 
 jobs:
   release:
@@ -13,6 +9,9 @@ jobs:
     # Право писать в репозиторий нужно для создания тега и GitHub Release.
     permissions:
       contents: write
+    env:
+      # Имя папки/приложения — подставляется в заголовок релиза.
+      APP_NAME: hw01
 
     steps:
       # Клонируем репозиторий с полной историей и сабмодулями.
@@ -29,41 +28,37 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      # Номер сборки НЕ увеличиваем — берём текущий из файла
-      # или значение, введённое вручную в поле version.
-      - name: Read build number
-        id: build_number
+      # Собираем полную версию из VERSION (MAJOR.MINOR) и .build_number.
+      - name: Read version
+        id: version
         run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            VERSION="${{ inputs.version }}"
-          else
-            VERSION="$(cat ./hw01/.build_number)"
-          fi
+          VERSION="$(./${{ env.APP_NAME }}/scripts/get_version.sh ./${{ env.APP_NAME }}/VERSION ./${{ env.APP_NAME }}/.build_number)"
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
 
       # Собираем Release с тестами — тесты должны пройти и перед релизом.
       - name: Configure CMake (Release + tests)
-        run: cmake -S ./hw01 -B ./hw01/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        run: cmake -S ./${{ env.APP_NAME }} -B ./${{ env.APP_NAME }}/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
       - name: Build
-        run: cmake --build ./hw01/build
+        run: cmake --build ./${{ env.APP_NAME }}/build
 
       - name: Run tests
-        run: ctest --test-dir ./hw01/build --output-on-failure
+        run: ctest --test-dir ./${{ env.APP_NAME }}/build --output-on-failure
 
       - name: Package .deb
-        run: cpack --config ./hw01/build/CPackConfig.cmake
+        run: cpack --config ./${{ env.APP_NAME }}/build/CPackConfig.cmake
 
       # Проверка .deb на gtest/gmock — особенно важна перед публикацией.
       - name: Verify package contents (no gtest/gmock)
         run: |
-          dpkg -c ./hw01/build/*.deb
-          if dpkg -c ./hw01/build/*.deb | grep -qiE 'gtest|gmock'; then
+          dpkg -c ./${{ env.APP_NAME }}/build/*.deb
+          if dpkg -c ./${{ env.APP_NAME }}/build/*.deb | grep -qiE 'gtest|gmock'; then
             echo "ERROR: googletest/gmock artifacts found in package!" >&2
             exit 1
           fi
 
-      # Создаём тег v0.0.<номер> и GitHub Release с .deb.
+      # Создаём тег v<полная версия> и GitHub Release с .deb.
+      # Имя релиза — "Release hw01 v0.0.15".
       # softprops/action-gh-release сам создаст тег, если его ещё нет,
       # и прикрепит к релизу файлы.
       # generate_release_notes: true — GitHub сам сгенерирует описание
@@ -74,8 +69,8 @@ jobs:
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v0.0.${{ steps.build_number.outputs.value }}
-          name: Release v0.0.${{ steps.build_number.outputs.value }}
+          tag_name: ${{ env.APP_NAME }}-v${{ steps.version.outputs.value }}
+          name: "Release ${{ env.APP_NAME }} v${{ steps.version.outputs.value }}"
           target_commitish: ${{ github.sha }}
-          files: ./hw01/build/*.deb
+          files: ./${{ env.APP_NAME }}/build/*.deb
           generate_release_notes: true
