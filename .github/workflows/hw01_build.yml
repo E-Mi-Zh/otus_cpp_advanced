@@ -1,21 +1,41 @@
 name: Build hw01                   # литерал: верхний name не поддерживает env
+
 on:
   push:
+    # CI запускается при push в любую ветку.
+    branches:
+      - '**'
+
+    # Но только при изменениях внутри hw01.
     paths:
-      - 'hw01/**' # workflow запускается при изменениях в папке hw01 (литерал: on.paths не поддерживает env)
+      - 'hw01/**'
+
+    # Релизные теги создаются с префиксом hw01-v.
+    # Не запускаем CI повторно при push такого тега.
     tags-ignore:
-      - 'v*'       # теги не должны запускать CI повторно
+      - 'hw01-v*'
+
+  pull_request:
+    # Проверяем PR, направленные в основную ветку.
+    branches:
+      - master
+    paths:
+      - 'hw01/**'
+
   workflow_dispatch: # кнопка "Run workflow" в интерфейсе GitHub
 
 # Сериализуем запуски на одной ветке: CI и Release для hw01 не должны
 # выполняться одновременно, иначе оба могут прочитать один и тот же
 # .build_number и увеличить его до одного значения (гонка).
-# Та же группа, что в hw01-release.yml — это гарантирует
-# взаимное исключение между CI-сборкой и ручным релизом.
-# cancel-in-progress: false — новый запуск ждёт завершения предыдущего,
-# а не отменяет его (отмена потеряла бы уже сделанный инкремент).
+# Та же группа, что и в hw01_release.yml, гарантирует взаимное исключение
+# между CI-сборкой и ручным релизом на одной ветке.
+#
+# queue: max — сохраняем до 100 ожидающих запусков вместо стандартного
+# поведения, при котором новый ожидающий запуск заменяет предыдущий.
+# cancel-in-progress: false — текущая сборка не отменяется новым запуском.
 concurrency:
   group: hw01-${{ github.ref }}
+  queue: max
   cancel-in-progress: false
 
 # Имя папки/приложения задаётся один раз здесь и подставляется во все шаги.
@@ -25,8 +45,10 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Даём GITHUB_TOKEN право писать в репозиторий
-    # (нужно для git push).
+
+    # Право записи необходимо только для коммита .build_number в основной
+    # ветке. Для Pull Request из fork GitHub автоматически ограничивает
+    # права GITHUB_TOKEN.
     permissions:
       contents: write
 
@@ -34,7 +56,7 @@ jobs:
       # Клонируем репозиторий.
       # fetch-depth: 0 — полная история (нужна для git-операций).
       # persist-credentials: true — сохраняет токен, чтобы git push работал.
-      # submodules: recursive — подтягивает googletest-сабмодуль.
+      # submodules: recursive — подтягиваем googletest-сабмодуль.
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -42,79 +64,102 @@ jobs:
           persist-credentials: true
           submodules: recursive
 
-      # Раннер GitHub Actions не знает, от чьего имени коммитить.
-      # Задаём identity бота, иначе git commit упадёт с "Author identity unknown".
+      # Задаём identity бота только для основной ветки.
+      # В feature-ветках и Pull Request коммиты от CI не создаются.
       - name: Configure Git identity
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      # Синхронизируемся с origin: workflow_dispatch фиксирует SHA на момент
-      # запуска, и если между нажатием кнопки и стартом job кто-то запушил,
-      # без этого шага мы бы собрали устаревший коммит.
-      # -B создаёт/сбрасывает локальную ветку на origin/<branch>,
-      # чтобы HEAD не остался в detached-состоянии после checkout.
-      # Кроме того, между push и стартом job мог прилететь ещё один коммит
-      # (например, [skip ci]-коммит от предыдущего CI) — без этого шага
-      # инкремент мог бы пойти от устаревшего .build_number, и push от
-      # commit_build.sh упал бы с non-fast-forward.
+      # Синхронизируемся с origin.
+      #
+      # Для push и workflow_dispatch это позволяет получить актуальное
+      # состояние ветки перед сборкой и избежать non-fast-forward при
+      # последующем коммите .build_number.
+      #
+      # Для Pull Request шаг пропускается: checkout уже получает merge ref
+      # (refs/pull/<number>/merge), которого нет как обычной ветки в origin.
+      #
+      # Используем переменную окружения вместо непосредственной подстановки
+      # github.ref_name в shell-команду.
       - name: Pull latest changes
+        if: startsWith(github.ref, 'refs/heads/')
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
         run: |
-          BRANCH="${{ github.ref_name }}"
-          git fetch origin "$BRANCH"
-          git checkout -B "$BRANCH" "origin/$BRANCH"
+          git fetch origin "$BRANCH_NAME"
+          git checkout -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
 
-      # Увеличиваем номер БЕЗ коммита: файл нужен уже сейчас,
-      # чтобы CMake собрал бинарник с новой версией.
-      # Заодно сохраняем номер в output шага (id: build_number),
-      # чтобы потом подставить его в имя тега.
+      # Увеличиваем номер сборки только в основной ветке.
+      #
+      # В feature-ветках и Pull Request номер не изменяется:
+      # эти сборки служат для проверки кода, а не для создания
+      # официальных версий приложения.
+      #
+      # --no-commit откладывает коммит до успешного завершения всех
+      # этапов сборки, тестирования и упаковки.
       - name: Increment build number (no commit yet)
-        id: build_number
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
-          chmod +x ./${{ env.APP_NAME }}/scripts/increment_build.sh
-          ./${{ env.APP_NAME }}/scripts/increment_build.sh --no-commit ./${{ env.APP_NAME }}/.build_number
-          echo "value=$(cat ./${{ env.APP_NAME }}/.build_number)" >> "$GITHUB_OUTPUT"
+          chmod +x "./${APP_NAME}/scripts/increment_build.sh"
+          "./${APP_NAME}/scripts/increment_build.sh" --no-commit "./${APP_NAME}/.build_number"
 
       # Конфигурируем Release-сборку с тестами.
+      #
+      # В основной ветке CMake использует уже увеличенный номер сборки.
+      # В feature-ветках и Pull Request используется номер из их коммита.
       - name: Configure CMake (Release + tests)
-        run: cmake -S ./${{ env.APP_NAME }} -B ./${{ env.APP_NAME }}/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        run: |
+          cmake -S "./${APP_NAME}" \
+                -B "./${APP_NAME}/build" \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DBUILD_TESTING=ON
 
       # Собираем всё: helloworld_cli, hw01_tests и googletest.
       - name: Build
-        run: cmake --build ./${{ env.APP_NAME }}/build
+        run: cmake --build "./${APP_NAME}/build"
 
       # Запускаем тесты. Если хотя бы один упадёт — workflow остановится,
-      # и ни коммит номера, ни тег, ни релиз не произойдут.
+      # и коммит нового номера сборки не произойдёт.
       - name: Run tests
-        run: ctest --test-dir ./${{ env.APP_NAME }}/build --output-on-failure
+        run: ctest --test-dir "./${APP_NAME}/build" --output-on-failure
 
       # Собираем .deb через CPack.
       - name: Package .deb
-        run: cpack --config ./${{ env.APP_NAME }}/build/CPackConfig.cmake
+        run: cpack --config "./${APP_NAME}/build/CPackConfig.cmake"
 
       # Проверяем, что в пакет не попали gtest/gmock.
       # dpkg -c печатает содержимое .deb; grep ищет нежелательные файлы.
       - name: Verify package contents (no gtest/gmock)
         run: |
-          dpkg -c ./${{ env.APP_NAME }}/build/*.deb
-          if dpkg -c ./${{ env.APP_NAME }}/build/*.deb | grep -qiE 'gtest|gmock'; then
+          dpkg -c "./${APP_NAME}/build/"*.deb
+
+          if dpkg -c "./${APP_NAME}/build/"*.deb | grep -qiE 'gtest|gmock'; then
             echo "ERROR: googletest/gmock artifacts found in package!" >&2
             exit 1
           fi
 
       # Сохраняем .deb как артефакт workflow — его можно скачать
       # на странице запуска (Actions → run → Artifacts).
+      #
+      # Для feature-веток и Pull Request это проверочный артефакт,
+      # а не официальная версия для публикации.
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.APP_NAME }}-deb
           path: ./${{ env.APP_NAME }}/build/*.deb
 
-      # Коммитим и пушим номер сборки.
-      # Запоминаем SHA нового коммита в output шага (id: commit),
-      # чтобы тег указывал именно на этот коммит (с обновлённым .build_number).
+      # Коммитим и пушим номер сборки только после успешной сборки,
+      # тестирования и упаковки.
+      #
+      # В feature-ветках и Pull Request этот шаг пропускается.
+      #
+      # commit_build.sh использует [skip ci] в сообщении коммита.
+      # Кроме того, push выполняется с GITHUB_TOKEN, поэтому он не должен
+      # инициировать новый workflow push.
       - name: Commit and push build number
-        id: commit
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
-          ./${{ env.APP_NAME }}/scripts/commit_build.sh ./${{ env.APP_NAME }}/.build_number
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          "./${APP_NAME}/scripts/commit_build.sh" "./${APP_NAME}/.build_number"

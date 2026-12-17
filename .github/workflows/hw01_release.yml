@@ -1,34 +1,39 @@
 name: Release hw01                 # литерал: верхний name не поддерживает env
+
 on:
-  # кнопка "Run workflow" в интерфейсе GitHub
+  # Кнопка "Run workflow" в интерфейсе GitHub.
   workflow_dispatch:
 
 # Сериализуем запуски на одной ветке: CI и Release для hw01 не должны
 # выполняться одновременно, иначе оба могут прочитать один и тот же
 # .build_number и увеличить его до одного значения (гонка).
-# Та же группа, что в hw01-ci.yml — это гарантирует
-# взаимное исключение между CI-сборкой и ручным релизом.
-# cancel-in-progress: false — новый запуск ждёт завершения предыдущего,
-# а не отменяет его (отмена потеряла бы уже сделанный инкремент).
+# Та же группа, что и в hw01_build.yml, гарантирует взаимное исключение
+# между CI-сборкой и ручным релизом.
+#
+# queue: max — сохраняем до 100 ожидающих запусков.
+# cancel-in-progress: false — текущий запуск не отменяется новым.
 concurrency:
   group: hw01-${{ github.ref }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
   release:
-    # Релиз создаётся только на ветке по умолчанию (обычно master),
-    # чтобы коммиты в feature-ветки не плодили релизы.
-    # Условие вынесено на уровень job: иначе шаг инкремента
-    # выполнялся бы и на feature-ветках, создавая лишние коммиты
-    # с увеличенным .build_number без релиза.
+    # Релиз создаётся только на ветке по умолчанию (сейчас master),
+    # чтобы feature-ветки не создавали официальные релизы.
+    # Проверка на уровне job не допускает даже выполнения подготовительных
+    # шагов инкрементирования на других ветках.
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+
     runs-on: ubuntu-latest
-    # Право писать в репозиторий нужно для создания тега и GitHub Release,
-    # а также для push коммита с увеличенным номером сборки.
+
+    # Право записи необходимо для коммита .build_number,
+    # создания тега и публикации GitHub Release.
     permissions:
       contents: write
+
     env:
-      # Имя папки/приложения — подставляется в заголовок релиза.
+      # Имя папки/приложения — используется в скриптах и имени тега.
       APP_NAME: hw01
 
     steps:
@@ -40,73 +45,96 @@ jobs:
           persist-credentials: true
           submodules: recursive
 
-      # Задаём identity бота для возможных git-операций.
+      # Задаём identity бота для git-коммитов.
       - name: Configure Git identity
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      # Синхронизируемся с origin: workflow_dispatch фиксирует SHA на момент
-      # запуска, и если между нажатием кнопки и стартом job кто-то запушил
-      # (новый .build_number, новый код hw01), без этого шага мы бы
-      # собрали устаревший коммит и проинкрементили старый номер.
+      # Синхронизируемся с origin.
+      #
+      # workflow_dispatch фиксирует SHA на момент запуска. Если между
+      # нажатием кнопки и стартом job в master появились новые коммиты,
+      # без этого шага мы могли бы собрать устаревшую версию.
+      #
       # -B создаёт/сбрасывает локальную ветку на origin/<branch>,
       # чтобы HEAD не остался в detached-состоянии после checkout.
       - name: Pull latest changes
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
         run: |
-          BRANCH="${{ github.ref_name }}"
-          git fetch origin "$BRANCH"
-          git checkout -B "$BRANCH" "origin/$BRANCH"
+          git fetch origin "$BRANCH_NAME"
+          git checkout -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
 
-      # Увеличиваем номер сборки и коммитим/пушим изменение.
-      # Это делает локальный make release и CI release одинаковыми:
-      # релиз всегда получает свежий номер сборки (Модель B).
-      # Запоминаем SHA нового коммита в output шага (id: increment) —
-      # на него будет указывать тег, чтобы он попал на коммит
-      # с уже обновлённым .build_number.
-      - name: Increment build number
+      # Увеличиваем номер сборки БЕЗ коммита.
+      # Новый номер будет использоваться CMake при конфигурации,
+      # но пока не будет отправлен в репозиторий.
+      - name: Increment build number (no commit yet)
         id: increment
         run: |
-          ./${{ env.APP_NAME }}/scripts/increment_build.sh ./${{ env.APP_NAME }}/.build_number
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          "./${APP_NAME}/scripts/increment_build.sh" \
+            --no-commit "./${APP_NAME}/.build_number"
 
       # Собираем полную версию из VERSION (MAJOR.MINOR) и .build_number.
-      # Читаем ПОСЛЕ инкремента, чтобы получить уже новый номер.
+      # Читаем ПОСЛЕ инкремента.
       - name: Read version
         id: version
         run: |
-          VERSION="$(./${{ env.APP_NAME }}/scripts/get_version.sh ./${{ env.APP_NAME }}/VERSION ./${{ env.APP_NAME }}/.build_number)"
+          VERSION="$("./${APP_NAME}/scripts/get_version.sh" \
+            "./${APP_NAME}/VERSION" \
+            "./${APP_NAME}/.build_number")"
+
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
 
-      # Собираем Release с тестами — тесты должны пройти и перед релизом.
+      # Собираем Release-сборку с тестами.
       - name: Configure CMake (Release + tests)
-        run: cmake -S ./${{ env.APP_NAME }} -B ./${{ env.APP_NAME }}/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        run: |
+          cmake -S "./${APP_NAME}" \
+                -B "./${APP_NAME}/build" \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DBUILD_TESTING=ON
 
       - name: Build
-        run: cmake --build ./${{ env.APP_NAME }}/build
+        run: cmake --build "./${APP_NAME}/build"
 
+      # Тесты должны пройти перед публикацией релиза.
       - name: Run tests
-        run: ctest --test-dir ./${{ env.APP_NAME }}/build --output-on-failure
+        run: ctest --test-dir "./${APP_NAME}/build" --output-on-failure
 
       - name: Package .deb
-        run: cpack --config ./${{ env.APP_NAME }}/build/CPackConfig.cmake
+        run: cpack --config "./${APP_NAME}/build/CPackConfig.cmake"
 
       # Проверка .deb на gtest/gmock — особенно важна перед публикацией.
       - name: Verify package contents (no gtest/gmock)
         run: |
-          dpkg -c ./${{ env.APP_NAME }}/build/*.deb
-          if dpkg -c ./${{ env.APP_NAME }}/build/*.deb | grep -qiE 'gtest|gmock'; then
+          dpkg -c "./${APP_NAME}/build/"*.deb
+
+          if dpkg -c "./${APP_NAME}/build/"*.deb | grep -qiE 'gtest|gmock'; then
             echo "ERROR: googletest/gmock artifacts found in package!" >&2
             exit 1
           fi
 
-      # Создаём тег v<полная версия> и GitHub Release с .deb.
-      # Имя релиза — "Release hw01 v0.0.15".
+      # Все этапы сборки, тестирования и упаковки завершились успешно.
+      # Теперь можно фиксировать новый номер сборки в репозитории.
+      #
+      # commit_build.sh создаёт коммит с [skip ci] и отправляет его
+      # в master. Сохраняем SHA коммита для создания релизного тега.
+      - name: Commit and push build number
+        id: commit
+        run: |
+          "./${APP_NAME}/scripts/commit_build.sh" \
+            "./${APP_NAME}/.build_number"
+
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Создаём тег hw01-v<полная версия> и GitHub Release с .deb.
+      #
       # softprops/action-gh-release сам создаст тег, если его ещё нет,
       # и прикрепит к релизу файлы.
-      # target_commitish — SHA нового коммита с увеличенным .build_number
-      # (из шага Increment), чтобы тег указывал именно на него, а не на
-      # исходный github.sha (коммит без инкремента).
+      #
+      # target_commitish — SHA нового коммита с обновлённым .build_number,
+      # а не исходный github.sha.
+      #
       # generate_release_notes: true — GitHub сам сгенерирует описание
       # релиза из коммитов и PR с предыдущего тега.
       - name: Create tag and GitHub Release
@@ -114,6 +142,6 @@ jobs:
         with:
           tag_name: ${{ env.APP_NAME }}-v${{ steps.version.outputs.value }}
           name: "Release ${{ env.APP_NAME }} v${{ steps.version.outputs.value }}"
-          target_commitish: ${{ steps.increment.outputs.sha }}
+          target_commitish: ${{ steps.commit.outputs.sha }}
           files: ./${{ env.APP_NAME }}/build/*.deb
           generate_release_notes: true

@@ -1,3 +1,6 @@
+# Имя приложения и каталога проекта.
+APP_NAME ?= hw01
+
 # BUILD_DIR — каталог сборки. Можно переопределить: make debug BUILD_DIR=build-dbg
 BUILD_DIR ?= build
 
@@ -26,35 +29,72 @@ debug: ## Собрать Debug без увеличения номера сбор
 
 # Release-сборка: сначала увеличиваем номер (скрипт также коммитит и пушит),
 # затем конфигурируем и собираем. BUILD_TESTING=OFF — тесты в релиз не нужны.
-release: ## Увеличить номер сборки, собрать Release, прогнать тесты, создать тег и GitHub Release
-	@test "$$(git rev-parse --abbrev-ref HEAD)" = "master" || { \
-		echo "ERROR: релиз разрешён только с ветки master (текущая: $$(git rev-parse --abbrev-ref HEAD))." >&2; \
+release: ## Увеличить номер сборки, собрать Release, прогнать тесты и создать GitHub Release
+	@set -euo pipefail; \
+	# Проверяем, что релиз разрешён только из master.
+	test "$$(git rev-parse --abbrev-ref HEAD)" = "master" || { \
+		echo "ERROR: релиз разрешён только с ветки master." >&2; \
 		exit 1; \
-	}
-	@command -v gh >/dev/null 2>&1 || { \
-		echo "ERROR: gh (GitHub CLI) не установлен. Установите: https://cli.github.com/" >&2; \
+	}; \
+	command -v gh >/dev/null 2>&1 || { \
+		echo "ERROR: gh (GitHub CLI) не установлен." >&2; \
 		exit 1; \
-	}
-	@gh auth status >/dev/null 2>&1 || { \
-		echo "ERROR: gh не аутентифицирован. Выполните: gh auth login" >&2; \
+	}; \
+	gh auth status >/dev/null 2>&1 || { \
+		echo "ERROR: gh не аутентифицирован. Выполните: gh auth login." >&2; \
 		exit 1; \
-	}
-	@test -z "$$(git status --porcelain)" || { \
-		echo "ERROR: рабочее дерево грязное. Закоммитьте или спрячьте изменения (git stash) перед релизом." >&2; \
+	}; \
+	test -z "$$(git status --porcelain)" || { \
+		echo "ERROR: рабочее дерево грязное. Закоммитьте или спрячьте изменения." >&2; \
 		exit 1; \
-	}
-	git fetch origin
-	git pull --ff-only
-	./scripts/increment_build.sh $(BUILD_NUMBER_FILE)
-	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-	cmake --build $(BUILD_DIR)
-	ctest --test-dir $(BUILD_DIR) --output-on-failure
-	cpack --config $(BUILD_DIR)/CPackConfig.cmake
-	@FULL_VER=$$(./scripts/get_version.sh VERSION $(BUILD_NUMBER_FILE)); \
+	}; \
+	# Синхронизируемся с origin до начала инкрементирования. \
+	git fetch origin; \
+	git pull --ff-only; \
+	BUILD_FILE="$(BUILD_NUMBER_FILE)"; \
+	# При ошибке до коммита возвращаем .build_number к HEAD. \
+	# Если коммит уже создан, HEAD содержит новое значение, поэтому \
+	# восстановление не отменит успешно зафиксированный номер. \
+	cleanup() { \
+		STATUS=$$?; \
+		trap - EXIT; \
+		if [ "$$STATUS" -ne 0 ]; then \
+			echo "ERROR: релиз завершился с ошибкой. Проверяем .build_number..." >&2; \
+			git restore --source=HEAD --staged --worktree -- "$$BUILD_FILE" || true; \
+		fi; \
+		exit "$$STATUS"; \
+	}; \
+	trap cleanup EXIT; \
+	# Увеличиваем номер, но пока не коммитим и не отправляем его. \
+	./scripts/increment_build.sh --no-commit "$$BUILD_FILE"; \
+	# Конфигурируем Release-сборку с тестами. \
+	cmake -S . -B "$(BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON; \
+	# Собираем приложение и тесты. \
+	cmake --build "$(BUILD_DIR)"; \
+	# Проверяем работоспособность. \
+	ctest --test-dir "$(BUILD_DIR)" --output-on-failure; \
+	# Создаём Debian-пакет. \
+	cpack --config "$(BUILD_DIR)/CPackConfig.cmake"; \
+	# Проверяем содержимое пакета. \
+	dpkg -c "$(BUILD_DIR)"/*.deb; \
+	if dpkg -c "$(BUILD_DIR)"/*.deb | grep -qiE 'gtest|gmock'; then \
+		echo "ERROR: googletest/gmock artifacts found in package!" >&2; \
+		exit 1; \
+	fi; \
+	# Получаем версию ПОСЛЕ инкрементирования. \
+	FULL_VER="$$(./scripts/get_version.sh VERSION "$$BUILD_FILE")"; \
 	TAG="$(APP_NAME)-v$$FULL_VER"; \
-	git tag -a "$$TAG" -m "Release $$TAG"; \
+	# Все проверки пройдены. Теперь фиксируем новый номер в Git. \
+	./scripts/commit_build.sh "$$BUILD_FILE"; \
+	# Тег должен указывать на коммит с обновлённым .build_number. \
+	COMMIT_SHA="$$(git rev-parse HEAD)"; \
+	git tag -a "$$TAG" "$$COMMIT_SHA" -m "Release $$TAG"; \
 	git push origin "$$TAG"; \
-	gh release create "$$TAG" ./$(BUILD_DIR)/*.deb --title "Release $(APP_NAME) v$$FULL_VER" --generate-notes
+	# Публикуем GitHub Release с готовым .deb. \
+	gh release create "$$TAG" "$(BUILD_DIR)"/*.deb \
+		--title "Release $(APP_NAME) v$$FULL_VER" \
+		--generate-notes; \
+	echo "Release $(APP_NAME) v$$FULL_VER successfully published."
 
 clean: ## Удалить каталог сборки
 	rm -rf $(BUILD_DIR)
