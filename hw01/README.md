@@ -200,3 +200,4 @@ Workflow `.github/workflows/hw01_build.yml` запускается в следу
 
 Этот проект распространяется под лицензией GNU General Public License v3.0,
 подробности смотрите в файле [LICENSE](../LICENSE).
+
