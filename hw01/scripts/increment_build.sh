@@ -14,6 +14,12 @@
 #   -o pipefail — ошибка в пайпе, если упала любая из команд
 set -euo pipefail
 
+# Блокировка: гарантирует, что только один процесс одновременно
+# читает и увеличивает .build_number.
+LOCK_FILE="${BUILD_FILE}.lock"
+exec 9>"$LOCK_FILE"
+flock 9
+
 # Разбираем аргументы: если первый --no-commit, запоминаем и сдвигаем.
 COMMIT=1
 if [[ "${1:-}" == "--no-commit" ]]; then

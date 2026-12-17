@@ -1,0 +1,81 @@
+name: Release hw01
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия для тега (например, 0.0.12). Пусто — взять из .build_number'
+        required: false
+        default: ''
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Право писать в репозиторий нужно для создания тега и GitHub Release.
+    permissions:
+      contents: write
+
+    steps:
+      # Клонируем репозиторий с полной историей и сабмодулями.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          submodules: recursive
+
+      # Задаём identity бота для возможных git-операций.
+      - name: Configure Git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # Номер сборки НЕ увеличиваем — берём текущий из файла
+      # или значение, введённое вручную в поле version.
+      - name: Read build number
+        id: build_number
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="$(cat ./hw01/.build_number)"
+          fi
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # Собираем Release с тестами — тесты должны пройти и перед релизом.
+      - name: Configure CMake (Release + tests)
+        run: cmake -S ./hw01 -B ./hw01/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build ./hw01/build
+
+      - name: Run tests
+        run: ctest --test-dir ./hw01/build --output-on-failure
+
+      - name: Package .deb
+        run: cpack --config ./hw01/build/CPackConfig.cmake
+
+      # Проверка .deb на gtest/gmock — особенно важна перед публикацией.
+      - name: Verify package contents (no gtest/gmock)
+        run: |
+          dpkg -c ./hw01/build/*.deb
+          if dpkg -c ./hw01/build/*.deb | grep -qiE 'gtest|gmock'; then
+            echo "ERROR: googletest/gmock artifacts found in package!" >&2
+            exit 1
+          fi
+
+      # Создаём тег v0.0.<номер> и GitHub Release с .deb.
+      # softprops/action-gh-release сам создаст тег, если его ещё нет,
+      # и прикрепит к релизу файлы.
+      # generate_release_notes: true — GitHub сам сгенерирует описание
+      # релиза из коммитов и PR с предыдущего тега.
+      - name: Create tag and GitHub Release
+        # Релиз создаётся только на ветке по умолчанию (обычно master),
+        # чтобы коммиты в feature-ветки не плодили релизы.
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v0.0.${{ steps.build_number.outputs.value }}
+          name: Release v0.0.${{ steps.build_number.outputs.value }}
+          target_commitish: ${{ github.sha }}
+          files: ./hw01/build/*.deb
+          generate_release_notes: true
