@@ -1,0 +1,4 @@
+.build_number.lock
+_CPack_Packages/
+build/
+otus-cpp/
