@@ -1,15 +1,14 @@
+SHELL := /bin/bash
+
 # Имя приложения и каталога проекта.
 APP_NAME ?= hw01
 
 # BUILD_DIR — каталог сборки. Можно переопределить: make debug BUILD_DIR=build-dbg
 BUILD_DIR ?= build
 
-# Файл-счётчик номера сборки.
-BUILD_NUMBER_FILE ?= .build_number
-
 # .PHONY говорит Make, что это не файлы, а команды.
 # Без .PHONY Make может решить, что цель уже «выполнена», если есть файл с таким именем.
-.PHONY: debug release clean help test package
+.PHONY: debug release release-resume clean help test package
 
 # Цель по умолчанию: `make` без аргументов запустит help.
 .DEFAULT_GOAL := help
@@ -27,74 +26,30 @@ debug: ## Собрать Debug без увеличения номера сбор
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
 	cmake --build $(BUILD_DIR)
 
-# Release-сборка: сначала увеличиваем номер (скрипт также коммитит и пушит),
-# затем конфигурируем и собираем. BUILD_TESTING=OFF — тесты в релиз не нужны.
-release: ## Увеличить номер сборки, собрать Release, прогнать тесты и создать GitHub Release
-	@set -euo pipefail; \
-	# Проверяем, что релиз разрешён только из master.
-	test "$$(git rev-parse --abbrev-ref HEAD)" = "master" || { \
-		echo "ERROR: релиз разрешён только с ветки master." >&2; \
-		exit 1; \
-	}; \
-	command -v gh >/dev/null 2>&1 || { \
-		echo "ERROR: gh (GitHub CLI) не установлен." >&2; \
-		exit 1; \
-	}; \
-	gh auth status >/dev/null 2>&1 || { \
-		echo "ERROR: gh не аутентифицирован. Выполните: gh auth login." >&2; \
-		exit 1; \
-	}; \
-	test -z "$$(git status --porcelain)" || { \
-		echo "ERROR: рабочее дерево грязное. Закоммитьте или спрячьте изменения." >&2; \
-		exit 1; \
-	}; \
-	# Синхронизируемся с origin до начала инкрементирования. \
-	git fetch origin; \
-	git pull --ff-only; \
-	BUILD_FILE="$(BUILD_NUMBER_FILE)"; \
-	# При ошибке до коммита возвращаем .build_number к HEAD. \
-	# Если коммит уже создан, HEAD содержит новое значение, поэтому \
-	# восстановление не отменит успешно зафиксированный номер. \
-	cleanup() { \
-		STATUS=$$?; \
-		trap - EXIT; \
-		if [ "$$STATUS" -ne 0 ]; then \
-			echo "ERROR: релиз завершился с ошибкой. Проверяем .build_number..." >&2; \
-			git restore --source=HEAD --staged --worktree -- "$$BUILD_FILE" || true; \
-		fi; \
-		exit "$$STATUS"; \
-	}; \
-	trap cleanup EXIT; \
-	# Увеличиваем номер, но пока не коммитим и не отправляем его. \
-	./scripts/increment_build.sh --no-commit "$$BUILD_FILE"; \
-	# Конфигурируем Release-сборку с тестами. \
-	cmake -S . -B "$(BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON; \
-	# Собираем приложение и тесты. \
-	cmake --build "$(BUILD_DIR)"; \
-	# Проверяем работоспособность. \
-	ctest --test-dir "$(BUILD_DIR)" --output-on-failure; \
-	# Создаём Debian-пакет. \
-	cpack --config "$(BUILD_DIR)/CPackConfig.cmake"; \
-	# Проверяем содержимое пакета. \
-	dpkg -c "$(BUILD_DIR)"/*.deb; \
-	if dpkg -c "$(BUILD_DIR)"/*.deb | grep -qiE 'gtest|gmock'; then \
-		echo "ERROR: googletest/gmock artifacts found in package!" >&2; \
-		exit 1; \
-	fi; \
-	# Получаем версию ПОСЛЕ инкрементирования. \
-	FULL_VER="$$(./scripts/get_version.sh VERSION "$$BUILD_FILE")"; \
-	TAG="$(APP_NAME)-v$$FULL_VER"; \
-	# Все проверки пройдены. Теперь фиксируем новый номер в Git. \
-	./scripts/commit_build.sh "$$BUILD_FILE"; \
-	# Тег должен указывать на коммит с обновлённым .build_number. \
-	COMMIT_SHA="$$(git rev-parse HEAD)"; \
-	git tag -a "$$TAG" "$$COMMIT_SHA" -m "Release $$TAG"; \
-	git push origin "$$TAG"; \
-	# Публикуем GitHub Release с готовым .deb. \
-	gh release create "$$TAG" "$(BUILD_DIR)"/*.deb \
-		--title "Release $(APP_NAME) v$$FULL_VER" \
-		--generate-notes; \
-	echo "Release $(APP_NAME) v$$FULL_VER successfully published."
+# Новый релиз.
+#
+# Вся процедура реализована в scripts/release.sh.
+# Скрипт используется как локально, так и в GitHub Actions.
+#
+# Номер сначала увеличивается локально без коммита.
+# Затем выполняются сборка, тесты, упаковка и проверка .deb.
+# Только после успешного завершения этих этапов номер коммитится
+# и отправляется в репозиторий, создаётся тег и публикуется релиз.
+#
+# При ошибке до создания коммита .build_number восстанавливается.
+release: ## Собрать, протестировать и опубликовать новый GitHub Release
+	APP_NAME="$(APP_NAME)" BUILD_DIR="$(BUILD_DIR)" bash ./scripts/release.sh
+
+# Восстановление ранее начатого релиза.
+#
+# Используется, если .build_number уже закоммичен, но публикация
+# GitHub Release не завершилась успешно.
+#
+# Номер сборки повторно не увеличивается.
+# Скрипт использует уже зафиксированную версию, проверяет существующий
+# коммит и тег, собирает пакет и завершает публикацию.
+release-resume: ## Повторить публикацию уже зафиксированной версии
+	APP_NAME="$(APP_NAME)" BUILD_DIR="$(BUILD_DIR)" bash ./scripts/release.sh --resume
 
 clean: ## Удалить каталог сборки
 	rm -rf $(BUILD_DIR)

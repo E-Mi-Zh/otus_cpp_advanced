@@ -109,7 +109,8 @@ hw1/
 ├── .build_number           # Файл-счётчик номера сборки
 ├── scripts/
 │   ├── increment_build.sh  # Увеличивает номер сборки
-│   └── commit_build.sh     # Коммитит и пушит изменение
+│   ├── commit_build.sh     # Коммитит и пушит изменение
+│   ├── release.sh          # Публикует релиз
 │   └── get_version.sh      # Собирает MAJOR.MINOR.BUILD из VERSION и .build_number
 └── ../googletest/          # Google Test (git-сабмодуль)
 ```
